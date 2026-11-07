@@ -1,0 +1,40 @@
+name: Update static data
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download ByMykel/CSGO-API
+        run: |
+          mkdir -p /tmp/src /tmp/out
+          for f in skins_not_grouped.json stickers.json; do
+            curl -fsSL --retry 4 --retry-delay 5 "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/$f" -o "/tmp/src/$f"
+          done
+      - name: Build compact files
+        run: python3 scripts/build-static-seed.py /tmp/src /tmp/out
+      - name: Sanity check (never publish a shrunken or broken file)
+        run: |
+          python3 - <<'PY'
+          import json
+          for name, key, floor in (("static-skins.json", "skins", 1000), ("static-stickers.json", "stickers", 5000)):
+              new = json.load(open("/tmp/out/" + name))[key]
+              old = json.load(open(name))[key]
+              assert len(new) >= floor, (name, len(new))
+              assert len(new) >= 0.95 * len(old), (name, len(new), len(old))
+              print(name, len(old), "->", len(new))
+          PY
+      - name: Commit if changed
+        run: |
+          cp /tmp/out/static-skins.json /tmp/out/static-stickers.json .
+          if git diff --quiet; then echo "no change"; exit 0; fi
+          git config user.name "static-data-bot"
+          git config user.email "static-data-bot@users.noreply.github.com"
+          git add static-skins.json static-stickers.json
+          git commit -m "Update static data from ByMykel/CSGO-API"
+          git push
